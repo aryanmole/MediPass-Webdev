@@ -3,6 +3,7 @@ import cors from 'cors'
 import morgan from 'morgan'
 import dotenv from 'dotenv'
 import path from 'path'
+import fs from 'fs'
 import { fileURLToPath } from 'url'
 
 import { connectDB } from './config/db.js'
@@ -40,11 +41,11 @@ const allowedOrigins = [
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, postman)
+      // Allow all origins or configured client URL
       if (!origin || allowedOrigins.includes(origin) || process.env.NODE_ENV === 'development') {
         callback(null, true)
       } else {
-        callback(null, true) // permissive for local development
+        callback(null, true)
       }
     },
     credentials: true,
@@ -71,6 +72,22 @@ app.get('/api/health', (req, res) => {
   })
 })
 
+// Root API welcome endpoint
+app.get('/', (req, res) => {
+  res.status(200).json({
+    message: 'MediPass API Server is Live',
+    healthCheck: '/api/health',
+    endpoints: {
+      auth: '/api/auth',
+      patients: '/api/patients',
+      doctors: '/api/doctors',
+      medicalRecords: '/api/medical-records',
+      prescriptions: '/api/prescriptions',
+      ai: '/api/ai',
+    },
+  })
+})
+
 // Mount API Routes
 app.use('/api/auth', authRoutes)
 app.use('/api/patients', patientRoutes)
@@ -79,17 +96,19 @@ app.use('/api/medical-records', medicalRecordRoutes)
 app.use('/api/prescriptions', prescriptionRoutes)
 app.use('/api/ai', aiRoutes)
 
-// Serve static frontend assets in production
+// Serve static frontend assets in production if dist directory exists
 if (process.env.NODE_ENV === 'production') {
   const distPath = path.join(__dirname, '../dist')
-  app.use(express.static(distPath))
+  if (fs.existsSync(distPath)) {
+    app.use(express.static(distPath))
 
-  app.get('*', (req, res, next) => {
-    if (req.originalUrl.startsWith('/api') || req.originalUrl.startsWith('/uploads')) {
-      return next()
-    }
-    res.sendFile(path.join(distPath, 'index.html'))
-  })
+    app.get('{*splat}', (req, res, next) => {
+      if (req.originalUrl.startsWith('/api') || req.originalUrl.startsWith('/uploads')) {
+        return next()
+      }
+      res.sendFile(path.join(distPath, 'index.html'))
+    })
+  }
 }
 
 // 404 Route Handler for undefined API routes
