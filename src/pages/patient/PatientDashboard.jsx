@@ -3,9 +3,8 @@ import { Link } from 'react-router-dom'
 import { useAuthStore } from '../../stores/authStore'
 import PatientQR from '../../components/patient/PatientQR'
 import MedicalTimeline from '../../components/common/MedicalTimeline'
-import { Pill, AlertCircle, HeartPulse } from 'lucide-react'
-import { collection, query, onSnapshot, orderBy, doc, getDoc } from 'firebase/firestore'
-import { auth, db } from '../../firebase'
+import { Pill, AlertCircle, HeartPulse, Phone, Edit, ShieldAlert } from 'lucide-react'
+import patientService from '../../services/patientService'
 
 const PatientDashboard = () => {
   const { user } = useAuthStore()
@@ -14,119 +13,140 @@ const PatientDashboard = () => {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    const patientUid = auth?.currentUser?.uid || user?.uid || user?.id
-    if (!patientUid || !db) {
-      setLoading(false)
-      return
-    }
-
-    // Load patient data
-    const loadPatientData = async () => {
+    const loadDashboardData = async () => {
       try {
-        const patientDocRef = doc(db, 'users', patientUid)
-        const patientDoc = await getDoc(patientDocRef)
-        
-        if (patientDoc.exists()) {
-          const data = patientDoc.data()
+        setLoading(true)
+        const [profileRes, prescriptionsRes] = await Promise.allSettled([
+          patientService.getEmergencyProfile(),
+          patientService.getPrescriptions('active'),
+        ])
+
+        if (profileRes.status === 'fulfilled' && profileRes.value.success) {
+          setPatientData(profileRes.value.profile)
+        } else if (user) {
           setPatientData({
-            allergies: Array.isArray(data.allergies) ? data.allergies : [],
-            bloodGroup: data.bloodGroup || 'Unknown',
+            allergies: user.allergies || [],
+            bloodGroup: user.bloodGroup || 'Unknown',
+            phone: user.phone || '',
           })
         }
+
+        if (prescriptionsRes.status === 'fulfilled' && prescriptionsRes.value.success) {
+          setPrescriptions(prescriptionsRes.value.prescriptions)
+        }
       } catch (error) {
-        console.error('Error loading patient data:', error)
+        console.error('Error loading dashboard data:', error)
+      } finally {
+        setLoading(false)
       }
     }
 
-    loadPatientData()
-
-    // Set up real-time listener for prescriptions
-    const prescriptionsRef = collection(db, 'users', patientUid, 'prescriptions')
-    const q = query(prescriptionsRef, orderBy('createdAt', 'desc'))
-
-    const unsubscribePrescriptions = onSnapshot(
-      q,
-      (querySnapshot) => {
-        const prescriptionsList = []
-        querySnapshot.forEach((doc) => {
-          prescriptionsList.push({
-            id: doc.id,
-            ...doc.data(),
-          })
-        })
-        setPrescriptions(prescriptionsList)
-        setLoading(false)
-      },
-      (error) => {
-        console.error('Error loading prescriptions:', error)
-        setLoading(false)
-      }
-    )
-
-    return () => {
-      unsubscribePrescriptions()
-    }
+    loadDashboardData()
   }, [user])
 
-  if (!user) {
-    return <p className="text-center py-20">Please log in to view your dashboard.</p>
-  }
-
-  if (loading) {
-    return (
-      <div className="max-w-7xl mx-auto flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto mb-4"></div>
-          <p className="text-neutral-600">Loading dashboard...</p>
-        </div>
-      </div>
-    )
-  }
-
-  const userName = user.name || "Patient"
-  const allergiesCount = patientData?.allergies?.length || 0
+  const allergiesCount = patientData?.allergies?.length || user?.allergies?.length || 0
+  const bloodGroup = patientData?.bloodGroup || user?.bloodGroup || 'Unknown'
+  const activePhone = patientData?.phone || user?.phone || 'Not set'
 
   return (
-    <div className="max-w-7xl mx-auto space-y-12">
-      {/* Hero Section */}
-      <div className="text-center mb-16">
-        <div className="inline-flex items-center px-6 py-3 bg-gradient-to-r from-primary-500 to-success-500 text-white rounded-full font-semibold mb-6 shadow-2xl">
-          <HeartPulse className="w-5 h-5 mr-2" />
-          Your Health Records, Always Accessible
+    <div className="space-y-8">
+      {/* Welcome Banner */}
+      <div className="card-gradient p-8 text-blue relative overflow-hidden">
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-extrabold mb-1">
+              Welcome back, {user?.name || 'Patient'}! 👋
+            </h1>
+            <p className=" text-blue-400">
+              Digital Health Pass & Emergency Records Overview
+            </p>
+          </div>
+          <div className="flex items-center space-x-3">
+            <Link
+              to="/patient/emergency-profile"
+              className="px-4 py-2 bg-white/20 hover:bg-white/30 backdrop-blur-md rounded-xl text-black text-sm font-semibold transition-colors flex items-center space-x-2"
+            >
+              <ShieldAlert className="w-4 h-4" />
+              <span>Emergency Profile</span>
+            </Link>
+            <Link
+              to="/patient/edit-profile"
+              className="px-4 py-2 bg-white text-primary-700 hover:bg-primary-50 rounded-xl text-sm font-semibold transition-colors flex items-center space-x-2 shadow"
+            >
+              <Edit className="w-4 h-4" />
+              <span>Edit Info</span>
+            </Link>
+          </div>
         </div>
-
-        <h1 className="text-5xl md:text-6xl font-bold bg-gradient-to-r from-neutral-900 to-neutral-700 bg-clip-text text-transparent">
-          Welcome Back, {userName}
-        </h1>
+        <div className="absolute -right-10 -bottom-10 w-60 h-60 bg-white/10 rounded-full blur-2xl"></div>
       </div>
 
-      {/* Main Content */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* QR Code */}
-        <PatientQR patientId={user.id || user.uid} />
-
-        {/* Quick Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Link to="/patient/prescriptions" className="card p-8 text-center group hover:scale-[1.02] transition-transform">
-            <div className="w-20 h-20 bg-success-100 rounded-3xl flex items-center justify-center mx-auto mb-6 group-hover:bg-success-200 transition-all">
-              <Pill className="w-10 h-10 text-success-600 group-hover:scale-110" />
+      {/* Quick Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="card p-5 border-l-4 border-primary-500">
+          <div className="flex items-center space-x-3">
+            <div className="p-3 bg-primary-50 rounded-2xl">
+              <HeartPulse className="w-6 h-6 text-primary-600" />
             </div>
-            <h3 className="text-3xl font-bold">{prescriptions.length}</h3>
-            <p className="text-neutral-600 text-lg">Active Prescriptions</p>
-          </Link>
-
-          <Link to="/patient/emergency-profile" className="card p-8 text-center group hover:scale-[1.02] transition-transform">
-            <div className="w-20 h-20 bg-orange-100 rounded-3xl flex items-center justify-center mx-auto mb-6 group-hover:bg-orange-200 transition-all">
-              <AlertCircle className="w-10 h-10 text-orange-600 group-hover:scale-110" />
+            <div>
+              <p className="text-xs font-semibold text-neutral-500 uppercase">Blood Group</p>
+              <h3 className="text-xl font-bold text-neutral-900">{bloodGroup}</h3>
             </div>
-            <h3 className="text-3xl font-bold">{allergiesCount}</h3>
-            <p className="text-neutral-600 text-lg">Known Allergies</p>
-          </Link>
+          </div>
+        </div>
+
+        <div className="card p-5 border-l-4 border-warning-500">
+          <div className="flex items-center space-x-3">
+            <div className="p-3 bg-warning-50 rounded-2xl">
+              <AlertCircle className="w-6 h-6 text-warning-600" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-neutral-500 uppercase">Allergies</p>
+              <h3 className="text-xl font-bold text-neutral-900">
+                {allergiesCount} Recorded
+              </h3>
+            </div>
+          </div>
+        </div>
+
+        <div className="card p-5 border-l-4 border-success-500">
+          <div className="flex items-center space-x-3">
+            <div className="p-3 bg-success-50 rounded-2xl">
+              <Pill className="w-6 h-6 text-success-600" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-neutral-500 uppercase">Prescriptions</p>
+              <h3 className="text-xl font-bold text-neutral-900">
+                {prescriptions.length} Active
+              </h3>
+            </div>
+          </div>
+        </div>
+
+        <div className="card p-5 border-l-4 border-indigo-500">
+          <div className="flex items-center space-x-3">
+            <div className="p-3 bg-indigo-50 rounded-2xl">
+              <Phone className="w-6 h-6 text-indigo-600" />
+            </div>
+            <div className="truncate">
+              <p className="text-xs font-semibold text-neutral-500 uppercase">Contact Phone</p>
+              <h3 className="text-base font-bold text-neutral-900 truncate">{activePhone}</h3>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Medical Timeline */}
-      <MedicalTimeline />
+      {/* Main Grid: QR Code & Timeline */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="lg:col-span-1">
+          <div className="sticky top-6">
+            <PatientQR />
+          </div>
+        </div>
+        <div className="lg:col-span-2">
+          <MedicalTimeline />
+        </div>
+      </div>
     </div>
   )
 }

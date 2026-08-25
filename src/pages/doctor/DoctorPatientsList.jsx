@@ -1,8 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Users, QrCode } from 'lucide-react'
-import { collection, query, onSnapshot, orderBy } from 'firebase/firestore'
-import { auth, db } from '../../firebase'
+import doctorService from '../../services/doctorService'
 
 const DoctorPatientsList = () => {
   const navigate = useNavigate()
@@ -10,45 +9,29 @@ const DoctorPatientsList = () => {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    const doctorUid = auth?.currentUser?.uid
-    if (!doctorUid || !db) {
-      setLoading(false)
-      return
-    }
-
-    // Set up real-time listener
-    const patientsRef = collection(db, 'doctors', doctorUid, 'patients')
-    const q = query(patientsRef, orderBy('addedAt', 'desc'))
-    
-    const unsubscribe = onSnapshot(
-      q,
-      (querySnapshot) => {
-        const patientsList = []
-        querySnapshot.forEach((doc) => {
-          patientsList.push({
-            id: doc.id,
-            ...doc.data(),
-          })
-        })
-        setPatients(patientsList)
-        setLoading(false)
-      },
-      (error) => {
+    const fetchPatients = async () => {
+      try {
+        setLoading(true)
+        const res = await doctorService.getPatients()
+        if (res.success && res.patients) {
+          setPatients(res.patients)
+        }
+      } catch (error) {
         console.error('Error loading patients:', error)
+      } finally {
         setLoading(false)
       }
-    )
+    }
 
-    // Cleanup listener on unmount
-    return () => unsubscribe()
+    fetchPatients()
   }, [])
 
   const handlePatientPress = (patient) => {
-    navigate(`/doctor/patient/${patient.patientId || patient.id}`, {
+    navigate(`/doctor/patient/${patient.id}`, {
       state: {
         patientName: patient.name,
         patientEmail: patient.email,
-      }
+      },
     })
   }
 
@@ -65,28 +48,38 @@ const DoctorPatientsList = () => {
 
   return (
     <div className="max-w-7xl mx-auto space-y-8">
-      <div className="flex items-center space-x-4">
-        <div className="w-14 h-14 bg-primary-100 rounded-2xl flex items-center justify-center">
-          <Users className="w-8 h-8 text-primary-600" />
+      <div className="flex items-center justify-between flex-wrap gap-4">
+        <div className="flex items-center space-x-4">
+          <div className="w-14 h-14 bg-primary-100 rounded-2xl flex items-center justify-center">
+            <Users className="w-8 h-8 text-primary-600" />
+          </div>
+          <div>
+            <h1 className="text-3xl font-bold text-neutral-900">My Patients</h1>
+            <p className="text-neutral-600">
+              {patients.length} {patients.length === 1 ? 'patient' : 'patients'} registered under your care
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-4xl font-bold text-neutral-900">My Patients</h1>
-          <p className="text-lg text-neutral-600">
-            {patients.length} {patients.length === 1 ? 'patient' : 'patients'} total
-          </p>
-        </div>
+
+        <button
+          onClick={() => navigate('/doctor/scanner')}
+          className="btn-primary flex items-center space-x-2 px-6 py-3"
+        >
+          <QrCode className="w-5 h-5" />
+          <span>Scan New Patient QR</span>
+        </button>
       </div>
 
       {patients.length === 0 ? (
-        <div className="card p-12 text-center">
-          <Users className="w-20 h-20 text-neutral-300 mx-auto mb-6" />
-          <h2 className="text-2xl font-bold text-neutral-700 mb-2">No Patients Yet</h2>
-          <p className="text-neutral-600 mb-8">
-            Scan a patient QR code to add them to your list
+        <div className="card p-12 text-center space-y-4">
+          <Users className="w-16 h-16 text-neutral-300 mx-auto" />
+          <h2 className="text-xl font-bold text-neutral-700">No Patients in List Yet</h2>
+          <p className="text-neutral-500 max-w-md mx-auto">
+            Scan a patient's QR pass or search by their email to begin their consultation.
           </p>
           <button
             onClick={() => navigate('/doctor/scanner')}
-            className="btn-primary px-8 py-4 text-lg flex items-center space-x-2 mx-auto"
+            className="btn-primary px-6 py-3 inline-flex items-center space-x-2"
           >
             <QrCode className="w-5 h-5" />
             <span>Scan QR Code</span>
@@ -100,16 +93,23 @@ const DoctorPatientsList = () => {
               <div
                 key={patient.id}
                 onClick={() => handlePatientPress(patient)}
-                className="card p-6 cursor-pointer hover:shadow-xl transition-all hover:scale-[1.02]"
+                className="card p-6 cursor-pointer hover:shadow-xl transition-all hover:scale-[1.01] space-y-4"
               >
                 <div className="flex items-center space-x-4">
-                  <div className="w-14 h-14 bg-gradient-to-r from-primary-500 to-blue-600 rounded-2xl flex items-center justify-center text-white font-bold text-xl shadow-lg">
+                  <div className="w-12 h-12 bg-gradient-to-r from-primary-500 to-blue-600 rounded-2xl flex items-center justify-center text-white font-bold text-lg shadow">
                     {avatarLetter}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <h3 className="font-bold text-xl text-neutral-900 truncate">{patient.name || 'Unknown Patient'}</h3>
-                    <p className="text-neutral-600 text-sm truncate">{patient.email || ''}</p>
+                    <h3 className="font-bold text-lg text-neutral-900 truncate">
+                      {patient.name || 'Unknown Patient'}
+                    </h3>
+                    <p className="text-neutral-500 text-xs truncate">{patient.email || 'No email'}</p>
                   </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs text-neutral-600 pt-2 border-t border-neutral-100">
+                  <span>Blood Group: <strong className="text-neutral-900">{patient.bloodGroup || 'Unknown'}</strong></span>
+                  <span className="text-primary-600 font-semibold">View Records →</span>
                 </div>
               </div>
             )

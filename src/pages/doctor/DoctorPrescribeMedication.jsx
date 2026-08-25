@@ -1,17 +1,13 @@
 import { useState, useMemo } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { Pill, Droplet, Clock, Calendar, FileText, RotateCw, Save } from 'lucide-react'
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore'
-import { auth, db } from '../../firebase'
-import { useAuthStore } from '../../stores/authStore'
+import { Pill, Clock, Calendar, FileText, RotateCw, Save } from 'lucide-react'
+import doctorService from '../../services/doctorService'
 
 const DoctorPrescribeMedication = () => {
   const { patientId } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const { user: doctorUser } = useAuthStore()
 
-  // Get patient info from location state or params
   const patientName = location.state?.patientName || ''
   const patientEmail = location.state?.patientEmail || ''
 
@@ -30,26 +26,31 @@ const DoctorPrescribeMedication = () => {
   })
   const [saving, setSaving] = useState(false)
 
-  const savePrescription = async () => {
-    if (!patientId) {
-      alert('Error: Missing patient information')
-      return
-    }
+  const savePrescription = async (e) => {
+    e.preventDefault()
+
     if (!formData.name.trim()) {
       alert('Error: Medication name is required')
       return
     }
 
+    if (!formData.dosage.trim()) {
+      alert('Error: Dosage is required')
+      return
+    }
+
+    if (!formData.frequency.trim()) {
+      alert('Error: Frequency is required')
+      return
+    }
+
+    if (!formData.duration.trim()) {
+      alert('Error: Duration is required')
+      return
+    }
+
     try {
       setSaving(true)
-
-      const doctorUid = auth?.currentUser?.uid
-      if (!db || !doctorUid) {
-        alert('Error: Doctor not logged in')
-        return
-      }
-
-      const refillsNum = parseInt(formData.refills || '0', 10)
 
       const payload = {
         name: formData.name.trim(),
@@ -57,22 +58,25 @@ const DoctorPrescribeMedication = () => {
         frequency: formData.frequency.trim(),
         duration: formData.duration.trim(),
         instructions: formData.instructions.trim(),
-        refills: isFinite(refillsNum) ? refillsNum : 0,
-        patientId,
-        patientName: patientName || '',
-        patientEmail: patientEmail || '',
-        doctorId: doctorUid,
-        doctorName: doctorUser?.name || '',
-        createdAt: serverTimestamp(),
+        refills: parseInt(formData.refills || '0', 10),
       }
 
-      await addDoc(collection(db, 'users', patientId, 'prescriptions'), payload)
+      const res = await doctorService.prescribeMedication(patientId, payload)
 
-      alert('Success: Prescription added')
-      navigate(`/doctor/patient/${patientId}`)
+      if (res.success) {
+        alert('Prescription created successfully in MongoDB!')
+        navigate(`/doctor/patient/${patientId}`, {
+          state: {
+            patientName,
+            patientEmail,
+          },
+        })
+      } else {
+        alert(res.message || 'Failed to save prescription')
+      }
     } catch (error) {
-      console.error('Prescribe medication error:', error)
-      alert('Error: ' + (error?.message || 'Failed to save prescription'))
+      console.error('Error saving prescription:', error)
+      alert(error.response?.data?.message || 'Failed to save prescription. Please try again.')
     } finally {
       setSaving(false)
     }
@@ -81,94 +85,123 @@ const DoctorPrescribeMedication = () => {
   return (
     <div className="max-w-4xl mx-auto space-y-8">
       <div>
-        <h1 className="text-4xl font-bold text-neutral-900 mb-2">Prescribe Medication</h1>
-        <p className="text-lg text-neutral-600">For: {patientLabel}</p>
+        <h1 className="text-3xl font-bold text-neutral-900 flex items-center space-x-3">
+          <Pill className="w-8 h-8 text-primary-600" />
+          <span>Prescribe Medication</span>
+        </h1>
+        <p className="text-neutral-600 mt-1">
+          Patient: <strong className="text-neutral-900">{patientLabel}</strong>
+        </p>
       </div>
 
-      <div className="card p-8 space-y-6">
-        <Field
-          label="Medication Name *"
-          icon={<Pill className="w-5 h-5" />}
-          value={formData.name}
-          placeholder="e.g. Amlodipine"
-          onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-        />
-        <Field
-          label="Dosage"
-          icon={<Droplet className="w-5 h-5" />}
-          value={formData.dosage}
-          placeholder="e.g. 5mg"
-          onChange={(e) => setFormData({ ...formData, dosage: e.target.value })}
-        />
-        <Field
-          label="Frequency"
-          icon={<Clock className="w-5 h-5" />}
-          value={formData.frequency}
-          placeholder="e.g. 1 tablet daily"
-          onChange={(e) => setFormData({ ...formData, frequency: e.target.value })}
-        />
-        <Field
-          label="Duration"
-          icon={<Calendar className="w-5 h-5" />}
-          value={formData.duration}
-          placeholder="e.g. 30 days"
-          onChange={(e) => setFormData({ ...formData, duration: e.target.value })}
-        />
-        <Field
-          label="Instructions"
-          icon={<FileText className="w-5 h-5" />}
-          value={formData.instructions}
-          placeholder="e.g. Take in the morning with water"
-          onChange={(e) => setFormData({ ...formData, instructions: e.target.value })}
-          multiline
-        />
-        <Field
-          label="Refills"
-          icon={<RotateCw className="w-5 h-5" />}
-          value={formData.refills}
-          placeholder="0"
-          onChange={(e) => setFormData({ ...formData, refills: e.target.value })}
-          type="number"
-        />
+      <form onSubmit={savePrescription} className="card p-8 space-y-6">
+        <div className="grid md:grid-cols-2 gap-6">
+          <div className="md:col-span-2">
+            <label className="block text-sm font-semibold text-neutral-900 mb-2">
+              Medication Name *
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. Lisinopril, Metformin"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              className="input-field w-full"
+            />
+          </div>
 
-        <button
-          onClick={savePrescription}
-          disabled={saving}
-          className={`btn-primary px-8 py-4 text-lg flex items-center justify-center space-x-3 w-full ${
-            saving ? 'opacity-70 cursor-not-allowed' : ''
-          }`}
-        >
-          <Save className="w-5 h-5" />
-          <span>{saving ? 'Saving...' : 'Save Prescription'}</span>
-        </button>
-      </div>
+          <div>
+            <label className="block text-sm font-semibold text-neutral-900 mb-2">
+              Dosage & Strength *
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. 10mg, 500mg, 1 puff"
+              value={formData.dosage}
+              onChange={(e) => setFormData({ ...formData, dosage: e.target.value })}
+              className="input-field w-full"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-neutral-900 mb-2">
+              Frequency *
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. Once daily in morning, Twice daily"
+              value={formData.frequency}
+              onChange={(e) => setFormData({ ...formData, frequency: e.target.value })}
+              className="input-field w-full"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-neutral-900 mb-2">
+              Duration *
+            </label>
+            <input
+              type="text"
+              required
+              placeholder="e.g. 30 days, 2 weeks, Ongoing"
+              value={formData.duration}
+              onChange={(e) => setFormData({ ...formData, duration: e.target.value })}
+              className="input-field w-full"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-neutral-900 mb-2">
+              Authorized Refills
+            </label>
+            <input
+              type="number"
+              min="0"
+              max="12"
+              placeholder="0"
+              value={formData.refills}
+              onChange={(e) => setFormData({ ...formData, refills: e.target.value })}
+              className="input-field w-full"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-sm font-semibold text-neutral-900 mb-2">
+              Special Instructions
+            </label>
+            <textarea
+              rows={3}
+              placeholder="e.g. Take with a glass of water after food. Avoid grapefruit."
+              value={formData.instructions}
+              onChange={(e) => setFormData({ ...formData, instructions: e.target.value })}
+              className="input-field w-full"
+            />
+          </div>
+        </div>
+
+        <div className="flex space-x-4 pt-4 border-t border-neutral-100">
+          <button
+            type="button"
+            onClick={() => navigate(`/doctor/patient/${patientId}`)}
+            disabled={saving}
+            className="btn-secondary flex-1 py-3.5"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="btn-primary flex-1 py-3.5 flex items-center justify-center space-x-2"
+          >
+            <Save className="w-5 h-5" />
+            <span>{saving ? 'Creating Prescription...' : 'Issue Prescription'}</span>
+          </button>
+        </div>
+      </form>
     </div>
   )
 }
-
-const Field = ({ label, icon, value, placeholder, onChange, multiline, type = 'text' }) => (
-  <div className="space-y-2">
-    <div className="flex items-center space-x-2">
-      {icon}
-      <label className="text-sm font-semibold text-neutral-700">{label}</label>
-    </div>
-    {multiline ? (
-      <textarea
-        className="w-full p-4 bg-neutral-50 border border-neutral-200 rounded-xl focus:ring-4 focus:ring-primary-200 focus:border-primary-500 transition-all resize-vertical min-h-[90px]"
-        value={value}
-        placeholder={placeholder}
-        onChange={onChange}
-      />
-    ) : (
-      <input
-        type={type}
-        className="w-full p-4 bg-neutral-50 border border-neutral-200 rounded-xl focus:ring-4 focus:ring-primary-200 focus:border-primary-500 transition-all"
-        value={value}
-        placeholder={placeholder}
-        onChange={onChange}
-      />
-    )}
-  </div>
-)
 
 export default DoctorPrescribeMedication

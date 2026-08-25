@@ -1,54 +1,45 @@
 import { useState, useEffect } from 'react'
 import { Calendar, User, Stethoscope } from 'lucide-react'
 import { format } from 'date-fns'
-import { collection, query, onSnapshot, orderBy } from 'firebase/firestore'
-import { auth, db } from '../../firebase'
+import patientService from '../../services/patientService'
+import doctorService from '../../services/doctorService'
+import { useAuthStore } from '../../stores/authStore'
 
-const MedicalTimeline = ({ patientId }) => {
-  const [records, setRecords] = useState([])
-  const [loading, setLoading] = useState(true)
-
-  // Use patientId from props, or fallback to current user
-  const currentUserId = patientId || auth?.currentUser?.uid
+const MedicalTimeline = ({ patientId, initialRecords }) => {
+  const [records, setRecords] = useState(initialRecords || [])
+  const [loading, setLoading] = useState(!initialRecords)
+  const { user } = useAuthStore()
 
   useEffect(() => {
-    if (!db || !currentUserId) {
+    if (initialRecords) {
+      setRecords(initialRecords)
       setLoading(false)
       return
     }
 
-    // Set up real-time listener for medical records
-    const medicalRecordsRef = collection(db, 'users', currentUserId, 'medicalRecords')
-    const q = query(medicalRecordsRef, orderBy('createdAt', 'desc'))
-
-    const unsubscribe = onSnapshot(
-      q,
-      (querySnapshot) => {
-        const recordsList = []
-        querySnapshot.forEach((doc) => {
-          const data = doc.data()
-          recordsList.push({
-            id: doc.id,
-            diagnosis: data.diagnosis || '',
-            prescription: data.prescription || null,
-            dosage: data.dosage || null,
-            instructions: data.instructions || null,
-            doctorName: data.doctorName || 'Unknown Doctor',
-            date: data.date || (data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : new Date().toISOString()),
-            createdAt: data.createdAt,
-          })
-        })
-        setRecords(recordsList)
-        setLoading(false)
-      },
-      (error) => {
-        console.error('Error loading medical records:', error)
+    const fetchRecords = async () => {
+      try {
+        setLoading(true)
+        if (patientId && user?.role === 'doctor') {
+          const res = await doctorService.getPatientProfile(patientId)
+          if (res.success && res.medicalRecords) {
+            setRecords(res.medicalRecords)
+          }
+        } else {
+          const res = await patientService.getMedicalTimeline()
+          if (res.success && res.records) {
+            setRecords(res.records)
+          }
+        }
+      } catch (error) {
+        console.error('Error fetching medical records:', error)
+      } finally {
         setLoading(false)
       }
-    )
+    }
 
-    return () => unsubscribe()
-  }, [currentUserId])
+    fetchRecords()
+  }, [patientId, initialRecords, user?.role])
 
   if (loading) {
     return (
@@ -59,7 +50,7 @@ const MedicalTimeline = ({ patientId }) => {
     )
   }
 
-  if (records.length === 0) {
+  if (!records || records.length === 0) {
     return (
       <div className="space-y-6">
         <h3 className="text-2xl font-bold text-neutral-900 flex items-center space-x-3">
@@ -84,18 +75,22 @@ const MedicalTimeline = ({ patientId }) => {
       <div className="relative">
         {/* Timeline Line */}
         <div className="absolute left-8 top-0 bottom-0 w-0.5 bg-gradient-to-b from-primary-200 to-success-200"></div>
-        
+
         {records.map((record, index) => {
-          const recordDate = record.createdAt?.toDate ? record.createdAt.toDate() : new Date(record.date)
+          const rawDate = record.visitDate || record.date || record.createdAt
+          const recordDate = rawDate ? new Date(rawDate) : new Date()
+
           return (
-            <div key={record.id} className="relative flex items-start space-x-4 group mb-6">
+            <div key={record._id || record.id || index} className="relative flex items-start space-x-4 group mb-6">
               {/* Timeline Dot */}
-              <div className={`absolute left-7 w-4 h-4 rounded-full z-10 border-4 transition-all ${
-                index === 0 
-                  ? 'bg-primary-600 border-primary-200 shadow-lg' 
-                  : 'bg-success-600 border-success-200'
-              }`}></div>
-              
+              <div
+                className={`absolute left-7 w-4 h-4 rounded-full z-10 border-4 transition-all ${
+                  index === 0
+                    ? 'bg-primary-600 border-primary-200 shadow-lg'
+                    : 'bg-success-600 border-success-200'
+                }`}
+              ></div>
+
               <div className="card p-6 w-full ml-4">
                 <div className="flex items-start justify-between mb-4">
                   <div className="flex items-center space-x-3 flex-wrap">
@@ -104,14 +99,16 @@ const MedicalTimeline = ({ patientId }) => {
                       {format(recordDate, 'MMM dd, yyyy')}
                     </span>
                     <User className="w-5 h-5 text-neutral-400" />
-                    <span className="font-semibold text-neutral-900">{record.doctorName}</span>
+                    <span className="font-semibold text-neutral-900">
+                      {record.doctorName || record.doctor?.name || 'Dr. Physician'}
+                    </span>
                   </div>
                 </div>
-                
+
                 <h4 className="text-xl font-bold text-neutral-900 mb-2">
                   {record.diagnosis}
                 </h4>
-                
+
                 {(record.prescription || record.dosage) && (
                   <div className="mb-4 p-3 bg-primary-50 border border-primary-100 rounded-xl">
                     <p className="font-semibold text-primary-800 mb-1">Prescription:</p>
@@ -123,11 +120,30 @@ const MedicalTimeline = ({ patientId }) => {
                     )}
                   </div>
                 )}
-                
+
                 {record.instructions && (
                   <div className="p-3 bg-neutral-50 border border-neutral-200 rounded-xl">
                     <p className="font-semibold text-neutral-800 mb-1">Instructions:</p>
                     <p className="text-neutral-700">{record.instructions}</p>
+                  </div>
+                )}
+
+                {record.labReports && record.labReports.length > 0 && (
+                  <div className="mt-3 pt-3 border-t border-neutral-100">
+                    <p className="text-xs font-semibold text-neutral-500 mb-1 uppercase tracking-wider">Lab Reports:</p>
+                    <div className="flex flex-wrap gap-2">
+                      {record.labReports.map((file, fIdx) => (
+                        <a
+                          key={fIdx}
+                          href={file.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs px-2.5 py-1 bg-primary-50 text-primary-700 rounded-md hover:underline inline-flex items-center"
+                        >
+                          📎 {file.name}
+                        </a>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

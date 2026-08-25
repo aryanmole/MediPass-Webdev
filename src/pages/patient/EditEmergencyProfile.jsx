@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Save, Plus, X } from 'lucide-react'
-import { doc, getDoc, setDoc } from 'firebase/firestore'
-import { auth, db } from '../../firebase'
+import { Save, Plus, X, Phone, Droplets, AlertTriangle, Heart, User } from 'lucide-react'
+import patientService from '../../services/patientService'
+import { useAuthStore } from '../../stores/authStore'
 
 const BLOOD_GROUPS = ['Unknown', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
 
 const EditEmergencyProfile = () => {
   const navigate = useNavigate()
+  const { user, updateUser } = useAuthStore()
   const [bloodGroup, setBloodGroup] = useState('Unknown')
+  const [phone, setPhone] = useState('')
   const [allergies, setAllergies] = useState([])
   const [conditions, setConditions] = useState([])
   const [contacts, setContacts] = useState([])
@@ -17,6 +19,7 @@ const EditEmergencyProfile = () => {
   const [tempCondition, setTempCondition] = useState('')
   const [tempName, setTempName] = useState('')
   const [tempPhone, setTempPhone] = useState('')
+  const [tempRel, setTempRel] = useState('')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -24,62 +27,133 @@ const EditEmergencyProfile = () => {
   useEffect(() => {
     const load = async () => {
       try {
-        const user = auth?.currentUser
-        if (!user || !db) {
-          setLoading(false)
-          return
+        setLoading(true)
+        const res = await patientService.getEmergencyProfile()
+        if (res.success && res.profile) {
+          const d = res.profile
+          setBloodGroup(d.bloodGroup || 'Unknown')
+          setPhone(d.phone || user?.phone || '')
+          setAllergies(Array.isArray(d.allergies) ? d.allergies : [])
+          setConditions(Array.isArray(d.medicalConditions) ? d.medicalConditions : [])
+          setContacts(Array.isArray(d.emergencyContacts) ? d.emergencyContacts : [])
+        } else if (user) {
+          setBloodGroup(user.bloodGroup || 'Unknown')
+          setPhone(user.phone || '')
+          setAllergies(user.allergies || [])
+          setConditions(user.medicalConditions || [])
+          setContacts(user.emergencyContacts || [])
         }
-
-        const ref = doc(db, 'users', user.uid)
-        const snap = await getDoc(ref)
-        const d = snap.exists() ? snap.data() || {} : {}
-
-        setBloodGroup(d.bloodGroup || 'Unknown')
-        setAllergies(Array.isArray(d.allergies) ? d.allergies : [])
-        setConditions(Array.isArray(d.medicalConditions) ? d.medicalConditions : [])
-        setContacts(Array.isArray(d.emergencyContacts) ? d.emergencyContacts : [])
       } catch (error) {
         console.error('Failed to load emergency profile:', error)
-        alert('Error: Failed to load profile')
+        if (user) {
+          setBloodGroup(user.bloodGroup || 'Unknown')
+          setPhone(user.phone || '')
+          setAllergies(user.allergies || [])
+          setConditions(user.medicalConditions || [])
+          setContacts(user.emergencyContacts || [])
+        }
       } finally {
         setLoading(false)
       }
     }
     load()
-  }, [])
+  }, [user])
 
   const save = async () => {
     try {
-      const user = auth?.currentUser
-
-      if (!user || !db) {
-        alert('Error: User not logged in')
-        return
-      }
-
       setSaving(true)
 
-      const ref = doc(db, 'users', user.uid)
+      // Auto-commit any pending inputs typed in input boxes
+      let finalAllergies = [...allergies]
+      if (tempAllergy.trim() && !finalAllergies.includes(tempAllergy.trim())) {
+        finalAllergies.push(tempAllergy.trim())
+      }
+
+      let finalConditions = [...conditions]
+      if (tempCondition.trim() && !finalConditions.includes(tempCondition.trim())) {
+        finalConditions.push(tempCondition.trim())
+      }
+
+      let finalContacts = [...contacts]
+      if (tempName.trim() && tempPhone.trim()) {
+        finalContacts.push({
+          name: tempName.trim(),
+          phone: tempPhone.trim(),
+          relationship: tempRel.trim(),
+        })
+      }
 
       const payload = {
         bloodGroup,
-        allergies,
-        medicalConditions: conditions,
-        emergencyContacts: contacts,
-        updatedAt: new Date().toISOString(),
+        phone: phone.trim(),
+        allergies: finalAllergies,
+        medicalConditions: finalConditions,
+        emergencyContacts: finalContacts,
       }
 
-      // Use merge to avoid overwriting core profile fields (name, email, role, etc.)
-      await setDoc(ref, payload, { merge: true })
+      const res = await patientService.updateEmergencyProfile(payload)
 
-      alert('Saved: Emergency profile updated')
-      navigate('/patient/emergency-profile')
-    } catch (e) {
-      console.error('FIRESTORE SAVE ERROR:', e)
-      alert('Save failed: ' + (e.message || 'Unknown error'))
+      if (res.success) {
+        updateUser({
+          bloodGroup,
+          phone: phone.trim(),
+          allergies: finalAllergies,
+          medicalConditions: finalConditions,
+          emergencyContacts: finalContacts,
+        })
+        alert('Emergency profile and contact info updated successfully!')
+        navigate('/patient/emergency-profile')
+      } else {
+        alert(res.message || 'Failed to update profile')
+      }
+    } catch (error) {
+      console.error('Failed to save emergency profile:', error)
+      alert(error.response?.data?.message || 'Error: Failed to save profile')
     } finally {
       setSaving(false)
     }
+  }
+
+  const addAllergy = () => {
+    const trimmed = tempAllergy.trim()
+    if (!trimmed) return
+    if (!allergies.includes(trimmed)) {
+      setAllergies([...allergies, trimmed])
+    }
+    setTempAllergy('')
+  }
+
+  const removeAllergy = (index) => {
+    setAllergies(allergies.filter((_, i) => i !== index))
+  }
+
+  const addCondition = () => {
+    const trimmed = tempCondition.trim()
+    if (!trimmed) return
+    if (!conditions.includes(trimmed)) {
+      setConditions([...conditions, trimmed])
+    }
+    setTempCondition('')
+  }
+
+  const removeCondition = (index) => {
+    setConditions(conditions.filter((_, i) => i !== index))
+  }
+
+  const addContact = () => {
+    const name = tempName.trim()
+    const contactPhone = tempPhone.trim()
+    const relationship = tempRel.trim()
+    if (!name || !contactPhone) return
+
+    setContacts([...contacts, { name, phone: contactPhone, relationship }])
+    setTempName('')
+    setTempPhone('')
+    setTempRel('')
+  }
+
+  const removeContact = (index) => {
+    setContacts(contacts.filter((_, i) => i !== index))
   }
 
   if (loading) {
@@ -94,194 +168,213 @@ const EditEmergencyProfile = () => {
   }
 
   return (
-    <div className="max-w-2xl mx-auto space-y-8">
+    <div className="max-w-2xl mx-auto space-y-8 pb-12">
       <div>
-        <h1 className="text-4xl font-bold text-neutral-900 mb-2">Emergency Medical Info</h1>
-        <p className="text-neutral-600">Update your critical medical information</p>
+        <h1 className="text-3xl font-bold text-neutral-900">Edit Emergency Profile</h1>
+        <p className="text-neutral-600">Update your critical medical information and primary contact phone</p>
       </div>
 
-      {/* BLOOD GROUP */}
-      <div className="card p-6 space-y-4">
-        <h3 className="text-lg font-bold text-neutral-900">Blood Group</h3>
+      {/* Primary Phone Number */}
+      <div className="card p-6 space-y-3">
+        <label className="block text-sm font-semibold text-neutral-900 flex items-center space-x-2">
+          <Phone className="w-4 h-4 text-primary-600" />
+          <span>Patient Primary Phone Number</span>
+        </label>
+        <input
+          type="tel"
+          placeholder="e.g. +1 (555) 123-4567"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          className="input-field w-full"
+        />
+      </div>
+
+      {/* Blood Group */}
+      <div className="card p-6 space-y-3">
+        <label className="block text-sm font-semibold text-neutral-900 flex items-center space-x-2">
+          <Droplets className="w-4 h-4 text-red-600" />
+          <span>Blood Group</span>
+        </label>
         <select
           value={bloodGroup}
           onChange={(e) => setBloodGroup(e.target.value)}
-          className="w-full p-4 bg-neutral-50 border border-neutral-200 rounded-xl focus:ring-4 focus:ring-primary-200 focus:border-primary-500"
+          className="input-field w-full font-bold text-neutral-900"
         >
-          {BLOOD_GROUPS.map((b) => (
-            <option key={b} value={b}>
-              {b}
+          {BLOOD_GROUPS.map((bg) => (
+            <option key={bg} value={bg}>
+              {bg}
             </option>
           ))}
         </select>
       </div>
 
-      {/* CONTACTS */}
+      {/* Allergies */}
       <div className="card p-6 space-y-4">
-        <h3 className="text-lg font-bold text-neutral-900">Emergency Contacts</h3>
-        <div className="flex gap-3">
+        <h3 className="text-lg font-bold text-neutral-900 flex items-center space-x-2">
+          <AlertTriangle className="w-5 h-5 text-warning-600" />
+          <span>Known Allergies</span>
+        </h3>
+        <div className="flex space-x-2">
           <input
             type="text"
-            placeholder="Name"
-            className="flex-1 p-4 bg-neutral-50 border border-neutral-200 rounded-xl focus:ring-4 focus:ring-primary-200 focus:border-primary-500"
-            value={tempName}
-            onChange={(e) => setTempName(e.target.value)}
+            placeholder="e.g. Penicillin, Peanuts (Press Enter or click +)"
+            value={tempAllergy}
+            onChange={(e) => setTempAllergy(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addAllergy())}
+            className="input-field flex-1"
           />
-          <input
-            type="text"
-            placeholder="Phone"
-            className="flex-1 p-4 bg-neutral-50 border border-neutral-200 rounded-xl focus:ring-4 focus:ring-primary-200 focus:border-primary-500"
-            value={tempPhone}
-            onChange={(e) => setTempPhone(e.target.value)}
-          />
+          <button type="button" onClick={addAllergy} className="btn-secondary px-4">
+            <Plus className="w-5 h-5" />
+          </button>
         </div>
 
+        <div className="flex flex-wrap gap-2 pt-2">
+          {allergies.map((allergy, index) => (
+            <span
+              key={index}
+              className="inline-flex items-center space-x-1 px-3 py-1.5 bg-neutral-100 text-neutral-800 rounded-full text-sm font-medium border border-neutral-200"
+            >
+              <span>{allergy}</span>
+              <button
+                type="button"
+                onClick={() => removeAllergy(index)}
+                className="text-neutral-500 hover:text-neutral-700 ml-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </span>
+          ))}
+          {allergies.length === 0 && (
+            <p className="text-sm text-neutral-400 italic">No allergies recorded</p>
+          )}
+        </div>
+      </div>
+
+      {/* Medical Conditions */}
+      <div className="card p-6 space-y-4">
+        <h3 className="text-lg font-bold text-neutral-900 flex items-center space-x-2">
+          <Heart className="w-5 h-5 text-red-600" />
+          <span>Medical Conditions</span>
+        </h3>
+        <div className="flex space-x-2">
+          <input
+            type="text"
+            placeholder="e.g. Asthma, Diabetes, Hypertension"
+            value={tempCondition}
+            onChange={(e) => setTempCondition(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addCondition())}
+            className="input-field flex-1"
+          />
+          <button type="button" onClick={addCondition} className="btn-secondary px-4">
+            <Plus className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-2">
+          {conditions.map((condition, index) => (
+            <span
+              key={index}
+              className="inline-flex items-center space-x-1 px-3 py-1.5 bg-red-50 text-red-700 rounded-full text-sm font-medium border border-red-100"
+            >
+              <span>{condition}</span>
+              <button
+                type="button"
+                onClick={() => removeCondition(index)}
+                className="text-red-500 hover:text-red-700 ml-1"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </span>
+          ))}
+          {conditions.length === 0 && (
+            <p className="text-sm text-neutral-400 italic">No medical conditions recorded</p>
+          )}
+        </div>
+      </div>
+
+      {/* Emergency Contacts */}
+      <div className="card p-6 space-y-4">
+        <h3 className="text-lg font-bold text-neutral-900 flex items-center space-x-2">
+          <Phone className="w-5 h-5 text-success-600" />
+          <span>Emergency Contacts</span>
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <input
+            type="text"
+            placeholder="Contact Name"
+            value={tempName}
+            onChange={(e) => setTempName(e.target.value)}
+            className="input-field"
+          />
+          <input
+            type="text"
+            placeholder="Relationship (e.g. Spouse)"
+            value={tempRel}
+            onChange={(e) => setTempRel(e.target.value)}
+            className="input-field"
+          />
+          <input
+            type="text"
+            placeholder="Phone Number"
+            value={tempPhone}
+            onChange={(e) => setTempPhone(e.target.value)}
+            className="input-field"
+          />
+        </div>
         <button
-          onClick={() => {
-            if (!tempName.trim() || !tempPhone.trim()) return
-            setContacts((prev) => [
-              ...prev,
-              { name: tempName.trim(), phone: tempPhone.trim() },
-            ])
-            setTempName('')
-            setTempPhone('')
-          }}
-          className="btn-primary px-4 py-3 flex items-center space-x-2 w-full sm:w-auto"
+          type="button"
+          onClick={addContact}
+          className="btn-secondary w-full flex items-center justify-center space-x-2"
         >
-          <Plus className="w-5 h-5" />
+          <Plus className="w-4 h-4" />
           <span>Add Contact</span>
         </button>
 
-        <div className="space-y-2">
-          {contacts.map((c, i) => (
+        <div className="space-y-2 pt-2">
+          {contacts.map((contact, index) => (
             <div
-              key={i}
-              className="p-4 bg-neutral-50 rounded-xl flex items-center justify-between"
+              key={index}
+              className="flex items-center justify-between p-3 bg-neutral-50 rounded-xl border border-neutral-100"
             >
-              <span className="font-semibold">{c.name} — {c.phone}</span>
+              <div>
+                <p className="font-semibold text-neutral-900">{contact.name}</p>
+                <p className="text-sm text-neutral-500">
+                  {contact.relationship ? `${contact.relationship} • ` : ''}
+                  {contact.phone}
+                </p>
+              </div>
               <button
-                onClick={() => setContacts((prev) => prev.filter((_, x) => x !== i))}
-                className="text-red-600 hover:text-red-700"
+                type="button"
+                onClick={() => removeContact(index)}
+                className="text-neutral-400 hover:text-red-600 p-1"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
           ))}
+          {contacts.length === 0 && (
+            <p className="text-sm text-neutral-400 italic">No emergency contacts added yet</p>
+          )}
         </div>
       </div>
 
-      {/* ALLERGIES */}
-      <div className="card p-6 space-y-4">
-        <h3 className="text-lg font-bold text-neutral-900">Allergies</h3>
-        <div className="flex gap-3">
-          <input
-            type="text"
-            placeholder="Add allergy"
-            className="flex-1 p-4 bg-neutral-50 border border-neutral-200 rounded-xl focus:ring-4 focus:ring-primary-200 focus:border-primary-500"
-            value={tempAllergy}
-            onChange={(e) => setTempAllergy(e.target.value)}
-            onKeyPress={(e) => {
-              if (e.key === 'Enter' && tempAllergy.trim()) {
-                setAllergies((prev) => [...prev, tempAllergy.trim()])
-                setTempAllergy('')
-              }
-            }}
-          />
-          <button
-            onClick={() => {
-              if (!tempAllergy.trim()) return
-              setAllergies((prev) => [...prev, tempAllergy.trim()])
-              setTempAllergy('')
-            }}
-            className="btn-primary px-4 py-3 flex items-center space-x-2"
-          >
-            <Plus className="w-5 h-5" />
-            <span>Add</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {allergies.map((x, i) => (
-            <div
-              key={i}
-              className="p-3 bg-neutral-50 rounded-xl flex items-center space-x-2"
-            >
-              <span className="font-semibold">{x}</span>
-              <button
-                onClick={() => setAllergies((prev) => prev.filter((_, k) => k !== i))}
-                className="text-red-600 hover:text-red-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* CONDITIONS */}
-      <div className="card p-6 space-y-4">
-        <h3 className="text-lg font-bold text-neutral-900">Medical Conditions</h3>
-        <div className="flex gap-3">
-          <input
-            type="text"
-            placeholder="Add condition"
-            className="flex-1 p-4 bg-neutral-50 border border-neutral-200 rounded-xl focus:ring-4 focus:ring-primary-200 focus:border-primary-500"
-            value={tempCondition}
-            onChange={(e) => setTempCondition(e.target.value)}
-            onKeyPress={(e) => {
-              if (e.key === 'Enter' && tempCondition.trim()) {
-                setConditions((prev) => [...prev, tempCondition.trim()])
-                setTempCondition('')
-              }
-            }}
-          />
-          <button
-            onClick={() => {
-              if (!tempCondition.trim()) return
-              setConditions((prev) => [...prev, tempCondition.trim()])
-              setTempCondition('')
-            }}
-            className="btn-primary px-4 py-3 flex items-center space-x-2"
-          >
-            <Plus className="w-5 h-5" />
-            <span>Add</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          {conditions.map((x, i) => (
-            <div
-              key={i}
-              className="p-3 bg-neutral-50 rounded-xl flex items-center space-x-2"
-            >
-              <span className="font-semibold">{x}</span>
-              <button
-                onClick={() => setConditions((prev) => prev.filter((_, k) => k !== i))}
-                className="text-red-600 hover:text-red-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="flex gap-4">
+      {/* Actions */}
+      <div className="flex space-x-4">
         <button
+          type="button"
           onClick={() => navigate('/patient/emergency-profile')}
-          className="flex-1 px-8 py-4 border border-neutral-300 text-neutral-700 rounded-xl font-semibold hover:bg-gray-50 transition-all"
+          className="btn-secondary flex-1 py-3.5"
         >
           Cancel
         </button>
         <button
+          type="button"
           onClick={save}
           disabled={saving}
-          className={`flex-1 btn-primary px-8 py-4 flex items-center justify-center space-x-2 ${
-            saving ? 'opacity-70 cursor-not-allowed' : ''
-          }`}
+          className="btn-primary flex-1 py-3.5 flex items-center justify-center space-x-2 shadow-lg"
         >
           <Save className="w-5 h-5" />
-          <span>{saving ? 'Saving...' : 'Save Emergency Profile'}</span>
+          <span>{saving ? 'Saving Changes...' : 'Save Changes'}</span>
         </button>
       </div>
     </div>

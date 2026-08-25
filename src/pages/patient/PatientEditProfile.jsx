@@ -1,12 +1,11 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Save, User, Phone } from 'lucide-react'
-import { doc, setDoc } from 'firebase/firestore'
-import { auth, db } from '../../firebase'
 import { useAuthStore } from '../../stores/authStore'
+import authService from '../../services/authService'
 
 const PatientEditProfile = () => {
-  const { user } = useAuthStore()
+  const { user, updateUser } = useAuthStore()
   const navigate = useNavigate()
   const [name, setName] = useState(user?.name || '')
   const [phone, setPhone] = useState(user?.phone || '')
@@ -21,7 +20,7 @@ const PatientEditProfile = () => {
 
   const handleSave = async (e) => {
     e.preventDefault()
-    
+
     if (!name.trim()) {
       alert('Error: Name cannot be empty')
       return
@@ -29,36 +28,24 @@ const PatientEditProfile = () => {
 
     try {
       setSaving(true)
-      const currentUser = auth?.currentUser
-
-      if (!currentUser || !db) {
-        alert('Error: User not logged in')
-        return
-      }
-
-      const ref = doc(db, 'users', currentUser.uid)
-      const payload = {
+      const res = await authService.updateProfile({
         name: name.trim(),
         phone: phone.trim(),
-        updatedAt: new Date().toISOString(),
+      })
+
+      if (res.success) {
+        updateUser({
+          name: name.trim(),
+          phone: phone.trim(),
+        })
+        alert('Profile updated successfully!')
+        navigate('/patient')
+      } else {
+        alert(res.message || 'Failed to update profile')
       }
-
-      await setDoc(ref, payload, { merge: true })
-
-      // Update local store so the rest of the app reflects changes
-      useAuthStore.setState((state) => ({
-        user: {
-          ...state.user,
-          name: payload.name,
-          phone: payload.phone,
-        },
-      }))
-
-      alert('Success: Profile updated')
-      navigate('/patient')
     } catch (error) {
       console.error('Edit profile error:', error)
-      alert('Error: Failed to update profile. Please try again.')
+      alert(error.response?.data?.message || 'Failed to update profile. Please try again.')
     } finally {
       setSaving(false)
     }
@@ -120,7 +107,7 @@ const PatientEditProfile = () => {
           <button
             type="submit"
             disabled={saving}
-            className={`btn-primary px-12 py-4 text-xl flex items-center space-x-3 shadow-2xl hover:shadow-3xl disabled:opacity-70 disabled:cursor-not-allowed`}
+            className="btn-primary px-12 py-4 text-xl flex items-center space-x-3 shadow-2xl hover:shadow-3xl disabled:opacity-70 disabled:cursor-not-allowed"
           >
             {saving ? (
               <>

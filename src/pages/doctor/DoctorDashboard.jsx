@@ -1,184 +1,160 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Camera, Users, Calendar, Stethoscope } from 'lucide-react'
-import { collection, query, getDocs, orderBy, limit } from 'firebase/firestore'
-import { auth, db } from '../../firebase'
+import { Camera, Users, Stethoscope, Pill, Calendar } from 'lucide-react'
+import doctorService from '../../services/doctorService'
+import { useAuthStore } from '../../stores/authStore'
 
 const DoctorDashboard = () => {
   const navigate = useNavigate()
+  const { user } = useAuthStore()
   const [stats, setStats] = useState({
     totalPatients: 0,
-    patientsToday: 0,
-    pendingReports: 0,
-    newDiagnoses: 0,
+    totalPrescriptions: 0,
+    totalRecords: 0,
   })
   const [recentPatients, setRecentPatients] = useState([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    loadDashboardData()
+    const loadDashboard = async () => {
+      try {
+        setLoading(true)
+        const [statsRes, patientsRes] = await Promise.allSettled([
+          doctorService.getDashboardStats(),
+          doctorService.getPatients(),
+        ])
+
+        if (statsRes.status === 'fulfilled' && statsRes.value.success) {
+          setStats(statsRes.value.stats || {})
+        }
+
+        if (patientsRes.status === 'fulfilled' && patientsRes.value.success) {
+          setRecentPatients(patientsRes.value.patients.slice(0, 5))
+        }
+      } catch (error) {
+        console.error('Error loading doctor dashboard:', error)
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    loadDashboard()
   }, [])
 
-  const loadDashboardData = async () => {
-    try {
-      const doctorUid = auth?.currentUser?.uid
-      if (!doctorUid || !db) {
-        setLoading(false)
-        return
-      }
-
-      // Load patient count
-      const patientsRef = collection(db, 'doctors', doctorUid, 'patients')
-      const patientsSnapshot = await getDocs(patientsRef)
-      const totalPatients = patientsSnapshot.size
-
-      // Calculate patients added today
-      const today = new Date()
-      today.setHours(0, 0, 0, 0)
-      let patientsToday = 0
-      const recentPatientsList = []
-      
-      patientsSnapshot.forEach((doc) => {
-        const data = doc.data()
-        if (data.addedAt) {
-          const addedDate = data.addedAt.toDate ? data.addedAt.toDate() : new Date(data.addedAt)
-          if (addedDate >= today) {
-            patientsToday++
-          }
-        }
-        recentPatientsList.push({
-          id: doc.id,
-          patientId: data.patientId || doc.id,
-          name: data.name || 'Unknown Patient',
-          email: data.email || '',
-          bloodGroup: data.bloodGroup || 'Unknown',
-          allergies: data.allergies || [],
-        })
-      })
-      
-      // Sort by addedAt and take first 5
-      recentPatientsList.sort((a, b) => {
-        const aDate = a.addedAt?.toDate ? a.addedAt.toDate() : new Date(0)
-        const bDate = b.addedAt?.toDate ? b.addedAt.toDate() : new Date(0)
-        return bDate - aDate
-      })
-      setRecentPatients(recentPatientsList.slice(0, 5))
-
-      setStats({
-        totalPatients,
-        patientsToday,
-        pendingReports: 0,
-        newDiagnoses: 0,
-      })
-    } catch (error) {
-      console.error('Error loading dashboard data:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  if (loading) {
-    return (
-      <div className="max-w-7xl mx-auto flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto mb-4"></div>
-          <p className="text-neutral-600">Loading dashboard...</p>
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <div className="max-w-7xl mx-auto space-y-12">
-      {/* Hero Scanner */}
-      <div className="text-center">
-        <div 
+    <div className="space-y-8">
+      {/* Header */}
+      <div className="flex items-center justify-between flex-wrap gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-neutral-900">
+            Welcome, {user?.name || 'Dr. Physician'} 👋
+          </h1>
+          <p className="text-neutral-600 mt-1">
+            {user?.specialization ? `${user.specialization} • ` : ''}
+            {user?.hospital || 'MediPass Clinical Portal'}
+          </p>
+        </div>
+
+        <button
           onClick={() => navigate('/doctor/scanner')}
-          className="card p-12 mx-auto max-w-2xl group hover:scale-[1.02] cursor-pointer transition-all"
+          className="btn-primary flex items-center space-x-2 px-6 py-3 shadow-lg"
         >
-          <div className="w-32 h-32 bg-gradient-to-br from-gray-100 to-gray-200 rounded-3xl mx-auto mb-8 flex items-center justify-center border-4 border-dashed border-gray-300 group-hover:border-primary-300 transition-all">
-            <Camera className="w-20 h-20 text-gray-400 group-hover:text-primary-500 transition-colors" />
+          <Camera className="w-5 h-5" />
+          <span>Scan Patient QR</span>
+        </button>
+      </div>
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="card p-6 border-l-4 border-primary-500 flex items-center space-x-4">
+          <div className="p-3.5 bg-primary-50 rounded-2xl">
+            <Users className="w-7 h-7 text-primary-600" />
           </div>
-          <h2 className="text-4xl font-bold text-neutral-900 mb-4">Scan Patient QR</h2>
-          <p className="text-xl text-neutral-600 mb-8">Hold any smartphone camera to scan</p>
-          <div className="inline-flex items-center px-8 py-4 bg-gradient-to-r from-success-500 to-emerald-600 text-white rounded-3xl font-semibold text-lg shadow-2xl group-hover:shadow-3xl transition-all">
-            <Stethoscope className="w-6 h-6 mr-3" />
-            Start Scan
+          <div>
+            <p className="text-sm font-semibold text-neutral-500">Active Patients</p>
+            <h3 className="text-2xl font-bold text-neutral-900">{stats.totalPatients || 0}</h3>
+          </div>
+        </div>
+
+        <div className="card p-6 border-l-4 border-success-500 flex items-center space-x-4">
+          <div className="p-3.5 bg-success-50 rounded-2xl">
+            <Stethoscope className="w-7 h-7 text-success-600" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-neutral-500">Diagnoses & Encounters</p>
+            <h3 className="text-2xl font-bold text-neutral-900">{stats.totalRecords || 0}</h3>
+          </div>
+        </div>
+
+        <div className="card p-6 border-l-4 border-warning-500 flex items-center space-x-4">
+          <div className="p-3.5 bg-warning-50 rounded-2xl">
+            <Pill className="w-7 h-7 text-warning-600" />
+          </div>
+          <div>
+            <p className="text-sm font-semibold text-neutral-500">Prescriptions Issued</p>
+            <h3 className="text-2xl font-bold text-neutral-900">{stats.totalPrescriptions || 0}</h3>
           </div>
         </div>
       </div>
 
-      {/* Quick Stats */}
-      <div className="grid md:grid-cols-3 gap-8 mb-12">
-        <div className="card p-10 text-center">
-          <div className="w-24 h-24 bg-primary-100 rounded-3xl flex items-center justify-center mx-auto mb-6">
-            <Users className="w-12 h-12 text-primary-600" />
-          </div>
-          <h3 className="text-4xl font-bold text-neutral-900 mb-2">{stats.totalPatients}</h3>
-          <p className="text-xl text-neutral-600">Total Patients</p>
-        </div>
-        
-        <div className="card p-10 text-center">
-          <div className="w-24 h-24 bg-success-100 rounded-3xl flex items-center justify-center mx-auto mb-6">
-            <Calendar className="w-12 h-12 text-success-600" />
-          </div>
-          <h3 className="text-4xl font-bold text-neutral-900 mb-2">{stats.patientsToday}</h3>
-          <p className="text-xl text-neutral-600">Added Today</p>
-        </div>
-        
-        <div className="card p-10 text-center">
-          <div className="w-24 h-24 bg-orange-100 rounded-3xl flex items-center justify-center mx-auto mb-6">
-            <Stethoscope className="w-12 h-12 text-orange-600" />
-          </div>
-          <h3 className="text-4xl font-bold text-neutral-900 mb-2">{stats.newDiagnoses}</h3>
-          <p className="text-xl text-neutral-600">New Diagnoses</p>
-        </div>
-      </div>
-
-      {/* Recent Patients */}
-      <div className="card overflow-hidden">
-        <div className="p-8 border-b border-neutral-200">
-          <h3 className="text-3xl font-bold flex items-center space-x-3">
-            <Users className="w-9 h-9 text-primary-600" />
+      {/* Recent Patients Table / List */}
+      <div className="card p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-bold text-neutral-900 flex items-center space-x-2">
+            <Users className="w-5 h-5 text-primary-600" />
             <span>Recent Patients</span>
-          </h3>
+          </h2>
+          <Link
+            to="/doctor/patients"
+            className="text-sm font-semibold text-primary-600 hover:text-primary-700"
+          >
+            View All →
+          </Link>
         </div>
-        
-        {recentPatients.length === 0 ? (
-          <div className="p-12 text-center">
-            <Users className="w-16 h-16 text-neutral-300 mx-auto mb-4" />
-            <p className="text-lg font-semibold text-neutral-700 mb-2">No patients yet</p>
-            <p className="text-neutral-500 mb-6">Scan a QR code to add your first patient</p>
+
+        {loading ? (
+          <div className="py-12 text-center">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
+          </div>
+        ) : recentPatients.length === 0 ? (
+          <div className="py-12 text-center text-neutral-500">
+            <p>No patients scanned yet.</p>
             <button
               onClick={() => navigate('/doctor/scanner')}
-              className="btn-primary px-6 py-3"
+              className="mt-3 text-sm text-primary-600 font-semibold hover:underline"
             >
-              Scan QR Code
+              Scan a patient's QR code to begin
             </button>
           </div>
         ) : (
           <div className="divide-y divide-neutral-100">
-            {recentPatients.map(patient => (
-              <Link 
-                key={patient.id} 
-                to={`/doctor/patient/${patient.patientId || patient.id}`}
-                className="p-8 hover:bg-gray-50 transition-colors flex items-center space-x-4"
+            {recentPatients.map((p) => (
+              <div
+                key={p.id}
+                className="py-3.5 flex items-center justify-between hover:bg-neutral-50 rounded-xl px-3 transition-colors"
               >
-                <div className="w-16 h-16 bg-gradient-to-r from-primary-500 to-blue-600 rounded-2xl flex items-center justify-center text-white font-bold text-xl shadow-lg">
-                  {patient.name[0]}
+                <div className="flex items-center space-x-3">
+                  <div className="w-10 h-10 bg-primary-100 text-primary-700 font-bold rounded-xl flex items-center justify-center">
+                    {p.name?.[0]?.toUpperCase() || 'P'}
+                  </div>
+                  <div>
+                    <h4 className="font-semibold text-neutral-900">{p.name}</h4>
+                    <p className="text-xs text-neutral-500">{p.email || 'No email'}</p>
+                  </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <h4 className="font-bold text-xl text-neutral-900 truncate">{patient.name}</h4>
-                  <p className="text-neutral-600">
-                    {patient.bloodGroup} {patient.allergies.length > 0 ? `| ${patient.allergies[0]}` : ''}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <span className="px-4 py-2 bg-primary-100 text-primary-800 rounded-xl text-sm font-semibold">
-                    View
+
+                <div className="flex items-center space-x-3">
+                  <span className="text-xs px-2.5 py-1 bg-neutral-100 text-neutral-700 rounded-lg font-medium">
+                    {p.bloodGroup || 'Blood: Unknown'}
                   </span>
+                  <button
+                    onClick={() => navigate(`/doctor/patient/${p.id}`, { state: { patientName: p.name, patientEmail: p.email } })}
+                    className="text-xs btn-secondary px-3 py-1.5"
+                  >
+                    View Profile
+                  </button>
                 </div>
-              </Link>
+              </div>
             ))}
           </div>
         )}
