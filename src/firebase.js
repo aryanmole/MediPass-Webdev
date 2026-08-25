@@ -9,13 +9,13 @@ import { getStorage } from "firebase/storage"
 
 // Your web app's Firebase configuration
 const firebaseConfig = {
-  apiKey: "AIzaSyAN5bv_lD0cVQp4XjFVHvJPwVEmfLxC6WQ",
-  authDomain: "chatbot-2e9be.firebaseapp.com",
-  databaseURL: "https://chatbot-2e9be-default-rtdb.firebaseio.com",
-  projectId: "chatbot-2e9be",
-  storageBucket: "chatbot-2e9be.firebasestorage.app",
-  messagingSenderId: "778129422681",
-  appId: "1:778129422681:web:c80d6aa08f13f82cfbf448"
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
 // Initialize Firebase
